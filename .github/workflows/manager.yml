@@ -33,6 +33,7 @@ jobs:
           EMAIL_ADDRESS: ${{ secrets.EMAIL_ADDRESS }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
           WHATSAPP_NUMBER: ${{ secrets.WHATSAPP_NUMBER }}
+          MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
           REPO: ${{ github.repository }}
         run: |
           case "${{ github.event.schedule }}" in
