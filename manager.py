@@ -274,4 +274,31 @@ def do_morning():
     L.append(f"- Subah 11 baje post lagegi: {topic}")
     L.append("- Har 3 ghante mein comments check honge.")
     if t.weekday() == 0:
-        L.append("- Aaj hafta war report
+        L.append("- Aaj hafta war report bhi aayegi.")
+    L.append("")
+    L.append("Allah hafiz, aap ka manager.")
+    notify("\n".join(L))
+
+
+# ---------------- REPORT ----------------
+def do_report():
+    lines = []
+    if TOKEN and PAGE_ID:
+        posts = graph("GET", f"{PAGE_ID}/posts",
+                      fields="message,created_time,likes.summary(true),comments.summary(true)", limit=7) or {}
+        for p in posts.get("data", []):
+            likes = p.get("likes", {}).get("summary", {}).get("total_count", 0)
+            comm = p.get("comments", {}).get("summary", {}).get("total_count", 0)
+            lines.append(f"- {(p.get('message') or '')[:70]!r}: {likes} likes, {comm} comments")
+    stats = "\n".join(lines) or "No data yet."
+    advice = ai(f"You are a marketing advisor for Mya Creative. {BRAND} Never include web links.",
+                f"Weekly Facebook stats:\n{stats}\n\nGive: (1) what worked, (2) 3 post ideas for next week, "
+                "(3) 2 Facebook/Instagram ad texts with audience targeting suggestions "
+                "(Karachi DHA homeowners and overseas Pakistanis planning to build). Keep it short.", 1500)
+    notify(f"HAFTA WAR REPORT\n\n{stats}\n\n{advice}")
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else "post"
+    {"post": do_post, "comments": do_comments, "report": do_report, "morning": do_morning}[mode]()
+    save_state()
