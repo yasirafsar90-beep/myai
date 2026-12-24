@@ -2,7 +2,7 @@
 Mya Creative - AI Social Media Manager
 Modes:  python manager.py post | comments | report | morning
 """
-import os, sys, json, glob, time, datetime
+import os, re, sys, json, time, datetime
 from urllib.parse import quote
 import requests
 from groq import Groq
@@ -115,26 +115,68 @@ def graph(method, path, **params):
     return r.json()
 
 
-def pick_photo():
-    files = sorted(glob.glob("photos/*.jpg") + glob.glob("photos/*.jpeg") + glob.glob("photos/*.png"))
+def photo_label(filename):
+    """'BATH 1 INTERIOR  (2).png' -> 'bath interior'"""
+    base = os.path.splitext(filename)[0]
+    base = re.sub(r"[()\[\]_.\-]", " ", base)
+    base = re.sub(r"\d+", " ", base)
+    return " ".join(base.split()).lower()
+
+
+def load_skips():
+    """skip.txt: har line mein ek lafz. Jis tasveer ke naam mein wo lafz ho, wo post nahi hogi."""
+    try:
+        with open("skip.txt", encoding="utf-8") as f:
+            return [x.strip().lower() for x in f if x.strip() and not x.startswith("#")]
+    except Exception:
+        return []
+
+
+def pick_photo_info():
+    """Aaj ki tasveer chunta hai. Returns (url, label) ya (None, None)."""
+    exts = (".jpg", ".jpeg", ".png")
+    skips = load_skips()
+    try:
+        files = sorted(f for f in os.listdir("photos")
+                       if f.lower().endswith(exts) and not any(k in f.lower() for k in skips))
+    except Exception:
+        files = []
+    print("SKIP WORDS:", skips)
+    print("PHOTOS FOUND:", files)
     if not files or not REPO:
-        return None
-    f = files[today().toordinal() % len(files)]
-    return f"https://raw.githubusercontent.com/{REPO}/main/{quote(f)}"
+        return None, None
+    # ek hi qism ki tasveerein (jaise BATH 1, 2, 3) lagatar na aayein, is liye mix karte hain
+    rank, seen = {}, {}
+    for f in files:
+        lab = photo_label(f)
+        rank[f] = seen.get(lab, 0)
+        seen[lab] = rank[f] + 1
+    ordered = sorted(files, key=lambda f: (rank[f], photo_label(f)))
+    f = ordered[today().toordinal() % len(ordered)]
+    url = f"https://raw.githubusercontent.com/{REPO}/main/photos/{quote(f)}"
+    return url, photo_label(f) or "project"
 
 
 # ---------------- POST ----------------
 def do_post():
-    topic = TOPICS[today().toordinal() % len(TOPICS)]
+    photo, label = pick_photo_info()
+    if photo:
+        topic = f"our project photo: {label}"
+        angle = (f'The attached photo is from our portfolio and is named "{label}" '
+                 "(the name may contain abbreviations or typos; for example bath means bathroom, bed means bedroom). "
+                 "Write the post about this exact kind of design work and what makes it good design. "
+                 "You cannot see the photo, so do NOT invent specific details such as materials, colors, sizes or prices.")
+    else:
+        topic = TOPICS[today().toordinal() % len(TOPICS)]
+        angle = f"Topic: {topic}"
     sys_p = (f"You are the social media manager of Mya Creative. {BRAND} "
              "Write one engaging post in simple English, 4 to 6 short lines, at most 2 emojis. "
              f"Then end with exactly this call to action: {CONTACT} "
              "Then 6 relevant hashtags. Never mention prices. Never include any web link. "
              "Output only the post text.")
-    post = ai(sys_p, f"Topic: {topic}\nPlatform: Facebook and Instagram")
+    post = ai(sys_p, f"{angle}\nPlatform: Facebook and Instagram")
     li = ai(sys_p.replace("simple English", "professional English").replace("6 relevant", "3 relevant"),
-            f"Topic: {topic}\nPlatform: LinkedIn")
-    photo = pick_photo()
+            f"{angle}\nPlatform: LinkedIn")
     done = []
 
     if not (TOKEN and PAGE_ID) and not MAKE_URL:
@@ -146,7 +188,7 @@ def do_post():
             r = requests.post(MAKE_URL, json={"message": post, "photo_url": photo or ""}, timeout=60)
             print("Make:", r.status_code, r.text[:200])
             if r.ok:
-                done.append("Facebook (Make ke zariye)")
+                done.append("Make ko bhej di (Facebook par lagi ya nahi, Make ki History mein dekhein)")
         except Exception as e:
             print("Make error:", e)
     elif TOKEN and PAGE_ID:
@@ -166,8 +208,8 @@ def do_post():
 
     for p in done:
         log("post", platform=p, topic=topic)
-    notify(f"Aaj ki post lag gayi: {', '.join(done) or 'KUCH NAHI (logs dekhein)'}\n"
-           f"Topic: {topic}\n\n{post}\n\n--- LinkedIn par khud copy-paste karein ---\n{li}")
+    notify(f"Aaj ki post: {', '.join(done) or 'KUCH NAHI (logs dekhein)'}\n"
+           f"Tasveer/Topic: {topic}\n\n{post}\n\n--- LinkedIn par khud copy-paste karein ---\n{li}")
     if not photo:
         notify("Yaad dihani: 'photos' folder mein project photos daalein, warna Instagram par post nahi lagti.")
 
@@ -236,7 +278,8 @@ def do_morning():
     posts = [e for e in ylog if e["kind"] == "post"]
     replies = [e for e in ylog if e["kind"] == "reply"]
     leads = [l for l in STATE["leads"] if l["date"] >= since]
-    topic = TOPICS[t.toordinal() % len(TOPICS)]
+    _, lab = pick_photo_info()
+    topic = f"{lab} wali tasveer ke saath" if lab else TOPICS[t.toordinal() % len(TOPICS)]
 
     tasks = []
     try:
