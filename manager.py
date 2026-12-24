@@ -132,8 +132,15 @@ def load_skips():
         return []
 
 
+def group_key(filename):
+    """'BED 1  (2).png' -> 'bed 1'. Jin ke naam mein sirf (1),(2),(3) ka farq ho wo ek set hain."""
+    base = os.path.splitext(filename)[0].strip()
+    base = re.sub(r"\s*\(\d+\)\s*$", "", base).strip()
+    return " ".join(base.lower().split())
+
+
 def pick_photo_info():
-    """Aaj ki tasveer chunta hai. Returns (url, label) ya (None, None)."""
+    """Aaj ka set chunta hai. Returns (urls list, label) ya ([], None)."""
     exts = (".jpg", ".jpeg", ".png")
     skips = load_skips()
     try:
@@ -144,25 +151,33 @@ def pick_photo_info():
     print("SKIP WORDS:", skips)
     print("PHOTOS FOUND:", files)
     if not files or not REPO:
-        return None, None
-    # ek hi qism ki tasveerein (jaise BATH 1, 2, 3) lagatar na aayein, is liye mix karte hain
-    rank, seen = {}, {}
+        return [], None
+    groups = {}
     for f in files:
-        lab = photo_label(f)
-        rank[f] = seen.get(lab, 0)
-        seen[lab] = rank[f] + 1
-    ordered = sorted(files, key=lambda f: (rank[f], photo_label(f)))
-    f = ordered[today().toordinal() % len(ordered)]
-    url = f"https://raw.githubusercontent.com/{REPO}/main/photos/{quote(f)}"
-    return url, photo_label(f) or "project"
+        groups.setdefault(group_key(f), []).append(f)
+    # ek hi qism ke sets (jaise bed 1, bed 2) lagatar na aayein, is liye mix karte hain
+    rank, seen = {}, {}
+    for k in sorted(groups):
+        lab = photo_label(k)
+        rank[k] = seen.get(lab, 0)
+        seen[lab] = rank[k] + 1
+    ordered = sorted(groups, key=lambda k: (rank[k], photo_label(k)))
+    key = ordered[today().toordinal() % len(ordered)]
+    chosen = groups[key][:10]
+    print("AAJ KA SET:", key, chosen)
+    urls = [f"https://raw.githubusercontent.com/{REPO}/main/photos/{quote(f)}" for f in chosen]
+    return urls, photo_label(key) or "project"
 
 
 # ---------------- POST ----------------
 def do_post():
-    photo, label = pick_photo_info()
+    photos, label = pick_photo_info()
+    photo = photos[0] if photos else None
     if photo:
-        topic = f"our project photo: {label}"
-        angle = (f'The attached photo is from our portfolio and is named "{label}" '
+        n = len(photos)
+        topic = f"our project photo set ({n} photos): {label}" if n > 1 else f"our project photo: {label}"
+        what = f"The attached {n} photos are" if n > 1 else "The attached photo is"
+        angle = (f'{what} from our portfolio and named "{label}" '
                  "(the name may contain abbreviations or typos; for example bath means bathroom, bed means bedroom). "
                  "Write the post about this exact kind of design work and what makes it good design. "
                  "You cannot see the photo, so do NOT invent specific details such as materials, colors, sizes or prices.")
@@ -185,7 +200,7 @@ def do_post():
 
     if MAKE_URL:
         try:
-            r = requests.post(MAKE_URL, json={"message": post, "photo_url": photo or ""}, timeout=60)
+            r = requests.post(MAKE_URL, json={"message": post, "photo_url": photo or "", "photo_urls": photos, "photo_count": len(photos)}, timeout=60)
             print("Make:", r.status_code, r.text[:200])
             if r.ok:
                 done.append("Make ko bhej di (Facebook par lagi ya nahi, Make ki History mein dekhein)")
@@ -278,8 +293,8 @@ def do_morning():
     posts = [e for e in ylog if e["kind"] == "post"]
     replies = [e for e in ylog if e["kind"] == "reply"]
     leads = [l for l in STATE["leads"] if l["date"] >= since]
-    _, lab = pick_photo_info()
-    topic = f"{lab} wali tasveer ke saath" if lab else TOPICS[t.toordinal() % len(TOPICS)]
+    ph, lab = pick_photo_info()
+    topic = (f"{lab} wali {len(ph)} tasveerein ek saath" if lab else None) or TOPICS[t.toordinal() % len(TOPICS)]
 
     tasks = []
     try:
