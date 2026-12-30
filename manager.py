@@ -1,9 +1,9 @@
 """
 Mya Creative - AI Social Media Manager
-Modes:  python manager.py post | comments | report | morning
+Modes:  python manager.py post | comments | report | morning | inbox
 """
 import os, re, sys, json, time, datetime
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 import requests
 from groq import Groq
 
@@ -42,6 +42,7 @@ TOPICS = [
 ]
 
 STATE_FILE = "data/state.json"
+LAST_EXTRA = {}
 
 
 def today():
@@ -86,23 +87,39 @@ def ai(system, user, tokens=1200):
     return (r.choices[0].message.content or "").strip()
 
 
+FOOTER = ("\n\n---\nKoi masla ya sawal ho to is email par REPLY kar ke apna sawal likh dein "
+          "(subject mat badlein). Jawab aap ko 10 se 30 minute mein email par aa jayega.")
+
+
+def send_mail(subject, body, reply_to_id=None):
+    """Owner ko email bhejta hai. Header X-Mya-Bot se pehchana jata hai ke ye manager ki apni email hai."""
+    if not (EMAIL and EMAIL_PASS):
+        return False
+    try:
+        import smtplib
+        from email.message import EmailMessage
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = EMAIL
+        msg["To"] = EMAIL
+        msg["X-Mya-Bot"] = "1"
+        if reply_to_id:
+            msg["In-Reply-To"] = reply_to_id
+            msg["References"] = reply_to_id
+        msg.set_content(body)
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+            smtp.login(EMAIL, EMAIL_PASS)
+            smtp.send_message(msg)
+        return True
+    except Exception as e:
+        print("Email error:", e)
+        return False
+
+
 def notify(text):
     """Owner ko email bhejta hai (Gmail). Clients ko kuch nahi jata."""
     print(text)
-    if EMAIL and EMAIL_PASS:
-        try:
-            import smtplib
-            from email.message import EmailMessage
-            msg = EmailMessage()
-            msg["Subject"] = "Mya Manager: " + text.strip().split("\n")[0][:80]
-            msg["From"] = EMAIL
-            msg["To"] = EMAIL
-            msg.set_content(text)
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
-                smtp.login(EMAIL, EMAIL_PASS)
-                smtp.send_message(msg)
-        except Exception as e:
-            print("Email error:", e)
+    send_mail("Mya Manager: " + text.strip().split("\n")[0][:80], text + FOOTER)
 
 
 def graph(method, path, **params):
@@ -193,6 +210,19 @@ def do_post():
     li = ai(sys_p.replace("simple English", "professional English").replace("6 relevant", "3 relevant"),
             f"{angle}\nPlatform: LinkedIn")
     done = []
+    diag = []
+    LAST_EXTRA.update(set=label, photos=len(photos))
+    if photos:
+        diag.append(f"Tasveerein ({len(photos)}): " + ", ".join(unquote(u.rsplit("/", 1)[1]) for u in photos))
+        for u in photos:
+            try:
+                code = requests.head(u, allow_redirects=True, timeout=20).status_code
+            except Exception as e:
+                code = f"error {e}"
+            ok = "OK" if code == 200 else "MASLA: Make ko ye tasveer nahi mil sakti"
+            diag.append(f"  link check {unquote(u.rsplit('/', 1)[1])}: {code} {ok}")
+    else:
+        diag.append("WARNING: 'photos' folder mein koi tasveer nahi mili. Make ka tasveer wala step fail ho sakta hai.")
 
     if not (TOKEN and PAGE_ID) and not MAKE_URL:
         notify("DRY RUN (Facebook abhi jura nahi). Aaj ki post:\n\n" + post)
@@ -202,10 +232,17 @@ def do_post():
         try:
             r = requests.post(MAKE_URL, json={"message": post, "photo_url": photo or "", "photo_urls": photos, "photo_count": len(photos)}, timeout=60)
             print("Make:", r.status_code, r.text[:200])
+            diag.append(f"Make ka jawab: {r.status_code} {r.text[:60]!r}")
+            LAST_EXTRA.update(make_status=r.status_code)
             if r.ok:
-                done.append("Make ko bhej di (Facebook par lagi ya nahi, Make ki History mein dekhein)")
+                done.append("Make ko bhej di")
+                diag.append("Matlab: Make ne data le liya. Facebook par lagi ya nahi, ye Make ki History "
+                            "(hara/laal) aur Facebook Page par dekhein.")
+            else:
+                diag.append("MASLA: Make ne data qabool nahi kiya. MAKE_WEBHOOK_URL secret check karein.")
         except Exception as e:
             print("Make error:", e)
+            diag.append(f"MASLA: Make tak data nahi pahunch saka: {e}")
     elif TOKEN and PAGE_ID:
         if photo:
             fb = graph("POST", f"{PAGE_ID}/photos", url=photo, caption=post)
@@ -224,6 +261,7 @@ def do_post():
     for p in done:
         log("post", platform=p, topic=topic)
     notify(f"Aaj ki post: {', '.join(done) or 'KUCH NAHI (logs dekhein)'}\n"
+           "NATEEJA:\n" + "\n".join(diag) + "\n\n"
            f"Tasveer/Topic: {topic}\n\n{post}\n\n--- LinkedIn par khud copy-paste karein ---\n{li}")
     if not photo:
         notify("Yaad dihani: 'photos' folder mein project photos daalein, warna Instagram par post nahi lagti.")
@@ -285,7 +323,7 @@ def do_comments():
 
 
 # ---------------- MORNING BRIEFING ----------------
-def do_morning():
+def morning_text():
     t = today()
     y = (t - datetime.timedelta(days=1)).isoformat()
     since = (t - datetime.timedelta(days=3)).isoformat()
@@ -335,7 +373,89 @@ def do_morning():
         L.append("- Aaj hafta war report bhi aayegi.")
     L.append("")
     L.append("Allah hafiz, aap ka manager.")
-    notify("\n".join(L))
+    return "\n".join(L)
+
+
+def do_morning():
+    notify(morning_text())
+
+
+# ---------------- INBOX (aap ke reply ka jawab) ----------------
+KNOWLEDGE = """
+Tum Mya Creative ke AI manager ke madadgar ho. Owner ne tumhari email par reply kiya hai. Roman Urdu mein, chhote ek ek step mein jawab do.
+System: GitHub Actions manager.py roz post likhta hai aur Make.com ke webhook ko bhejta hai; Make (HTTP Get a file, phir Facebook Pages Create a Post with Photos) Facebook Page par lagata hai. Owner ko Gmail par update aati hai.
+Aam masle aur hal:
+- Email mein "Make ko bhej di" ka matlab sirf ye hai ke Make ne data le liya. Facebook par lagi ya nahi, ye sirf Make ki History (hara tick ya laal) aur Facebook Page par dikhta hai. Tum Make nahi dekh sakte; owner se kaho History ka laal module ka error text reply mein bhej de.
+- Post na lage: Make scenario OFF (upar right ka switch ON karein); photos folder khali; HTTP module ke URL mein photo_url ka rang wala tag na ho (sada text ho); tasveer ka link 404; Facebook connection expire (Make mein Facebook module ki connection dobara jodein).
+- Tasveer ke naam: ek hi post mein saath jane wali tasveerein ek jaisa naam + (1),(2),(3). Akeli tasveer ka alag naam. skip.txt mein jo lafz ho (jaise bath) wo tasveerein post nahi hoti.
+- Kai tasveerein wali post ke liye Make mein Iterator + HTTP + Array aggregator chahiye; warna sirf pehli tasveer jati hai.
+- Actions mein mode sirf post/morning/comments/report/inbox likhein (koi comma ya space nahi).
+- manager.py mein sirf Python aur manager.yml mein sirf YAML hona chahiye; paste mein line toot sakti hai, isliye file upload behtar hai.
+- Groq model_not_found: manager.py mein MODEL line ko console.groq.com/docs/models ka naya naam dein. rate limit: thori der baad.
+- Nahi ho sakta: groups mein khud share (Meta ne Groups API band kar di), comments ka khud jawab aur Instagram (Facebook developer account nahi bana), anjaan logon ko khud message.
+Qawaid: owner se kabhi key/password/token na maango. Agar jawab pakka na ho to saaf kaho aur batao owner kya check kare ya kaun si cheez bheje.
+"""
+
+
+def build_context():
+    try:
+        names = sorted(f for f in os.listdir("photos") if f.lower().endswith((".jpg", ".jpeg", ".png")))
+    except Exception:
+        names = []
+    recent = STATE["log"][-8:]
+    return (f"MAKE_WEBHOOK_URL set: {bool(MAKE_URL)}; Facebook token set: {bool(TOKEN and PAGE_ID)}; "
+            f"WhatsApp number set: {bool(WA)}; skip.txt: {load_skips()}\n"
+            f"photos folder ({len(names)} files): {names[:30]}\n"
+            f"Aakhri manager log: {json.dumps(recent, ensure_ascii=False)[:1500]}")
+
+
+def do_inbox():
+    if not (EMAIL and EMAIL_PASS):
+        print("Email set nahi.")
+        return
+    import imaplib, email
+    from email.header import decode_header, make_header
+    M = imaplib.IMAP4_SSL("imap.gmail.com")
+    try:
+        M.login(EMAIL, EMAIL_PASS)
+        M.select("INBOX")
+        _, data = M.search(None, "UNSEEN", "SUBJECT", '"Mya Manager"')
+        for num in data[0].split()[-30:]:
+            _, hd = M.fetch(num, "(BODY.PEEK[HEADER.FIELDS (X-MYA-BOT FROM)])")
+            head = hd[0][1].decode("utf-8", "ignore").lower() if hd and hd[0] else ""
+            if "x-mya-bot" in head or EMAIL.lower() not in head:
+                continue
+            _, full = M.fetch(num, "(BODY.PEEK[])")
+            msg = email.message_from_bytes(full[0][1])
+            subject = str(make_header(decode_header(msg.get("Subject", ""))))
+            body = ""
+            for part in (msg.walk() if msg.is_multipart() else [msg]):
+                if part.get_content_type() == "text/plain":
+                    body = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "ignore")
+                    break
+            question = body.strip()[:5000]
+            if not question:
+                continue
+            fresh = []
+            for ln in question.splitlines():
+                if ln.startswith(">") or re.match(r"^On .* wrote:\s*$", ln.strip()):
+                    break
+                fresh.append(ln)
+            new_text = "\n".join(fresh).lower()[:600]
+            if any(w in new_text for w in ("update", "kya hua", "status", "pending", "khabar", "halat", "lead")):
+                answer = morning_text()
+            else:
+                answer = None
+            answer = answer or ai(KNOWLEDGE, f"Halat:\n{build_context()}\n\nOwner ka reply (neeche purani email ka hissa bhi ho sakta hai):\n{question}", 1500)
+            clean = re.sub(r"^(re:\s*)+", "", subject, flags=re.I).replace("Mya Manager:", "").strip()
+            if send_mail("Mya Manager Jawab: " + clean[:70], answer + FOOTER, msg.get("Message-ID")):
+                M.store(num, "+FLAGS", "\\Seen")
+                print("Jawab bhej diya:", subject)
+    finally:
+        try:
+            M.logout()
+        except Exception:
+            pass
 
 
 # ---------------- REPORT ----------------
@@ -358,5 +478,17 @@ def do_report():
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "post"
-    {"post": do_post, "comments": do_comments, "report": do_report, "morning": do_morning}[mode]()
-    save_state()
+    err = None
+    try:
+        {"post": do_post, "comments": do_comments, "report": do_report,
+         "morning": do_morning, "inbox": do_inbox}[mode]()
+    except BaseException as e:
+        err = f"{type(e).__name__}: {e}"[:300]
+        raise
+    finally:
+        # inbox/comments har kuch minute chalte hain, is liye unka record sirf ghalti par likhte hain
+        if mode in ("post", "morning", "report") or err:
+            STATE.setdefault("last_runs", {})[mode] = {
+                "time": datetime.datetime.now(PKT).isoformat(timespec="seconds"),
+                "ok": err is None, "error": err, **LAST_EXTRA}
+        save_state()
