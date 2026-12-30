@@ -5,10 +5,11 @@ on:
     - cron: "0 6 * * *"
     - cron: "0 */3 * * *"
     - cron: "30 4 * * 1"
+    - cron: "10,40 * * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "post, comments, report ya morning"
+        description: "post, comments, report, morning ya inbox"
         default: "morning"
 permissions:
   contents: write
@@ -41,10 +42,12 @@ jobs:
             "0 6 * * *") MODE=post ;;
             "0 */3 * * *") MODE=comments ;;
             "30 4 * * 1") MODE=report ;;
+            "10,40 * * * *") MODE=inbox ;;
             *) MODE="${{ inputs.mode }}" ;;
           esac
           python manager.py "$MODE"
       - name: Save state
+        if: always()
         run: |
           git config user.name "manager-bot"
           git config user.email "bot@users.noreply.github.com"
