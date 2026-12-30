@@ -119,7 +119,23 @@
    "kind": "post",
    "platform": "Make ko bhej di (Facebook par lagi ya nahi, Make ki History mein dekhein)",
    "topic": "our project photo: house exterior"
+  },
+  {
+   "date": "2026-12-30",
+   "kind": "post",
+   "platform": "Make ko bhej di",
+   "topic": "our project photo: project"
   }
  ],
- "leads": []
+ "leads": [],
+ "last_runs": {
+  "post": {
+   "time": "2026-12-30T11:33:40+05:00",
+   "ok": true,
+   "error": null,
+   "set": "project",
+   "photos": 1,
+   "make_status": 200
+  }
+ }
 }
