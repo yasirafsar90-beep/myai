@@ -137,15 +137,21 @@
    "kind": "post",
    "platform": "Make ko bhej di",
    "topic": "our project photo: project"
+  },
+  {
+   "date": "2026-12-31",
+   "kind": "post",
+   "platform": "Make ko bhej di",
+   "topic": "our project photo: house plan dha marla"
   }
  ],
  "leads": [],
  "last_runs": {
   "post": {
-   "time": "2026-12-30T11:47:57+05:00",
+   "time": "2026-12-31T11:49:30+05:00",
    "ok": true,
    "error": null,
-   "set": "project",
+   "set": "house plan dha marla",
    "photos": 1,
    "make_status": 200
   },
